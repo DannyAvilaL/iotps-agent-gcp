@@ -13,6 +13,8 @@ services:
       - GCP_REGION=us-central1
       - GCP_WORKFLOW_NAME=itsm-remediation-workflow
       - GOOGLE_APPLICATION_CREDENTIALS=/run/secrets/gcp-sa.json
+      - RPI_PROXY_URL=http://192.168.68.109:8000
+      - RPI_API_KEY=${RPI_API_KEY}
     volumes:
       - ./secrets/gcp-sa.json:/run/secrets/gcp-sa.json:ro
     restart: unless-stopped

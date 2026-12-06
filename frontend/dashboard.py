@@ -5,7 +5,7 @@ import streamlit as st
 from datetime import datetime
 
 RPI_PROXY_URL = os.getenv("RPI_PROXY_URL", "http://<IP_RPI>:5000")
-RPI_API_KEY = os.getenv("RPI_API_KEY", "HCNLSDAS12343ASD")
+RPI_API_KEY = os.getenv("RPI_API_KEY", "")
 HEADERS = {"X-API-Key": RPI_API_KEY}
 
 st.set_page_config(page_title="ITOps Agent Monitor", layout="wide")
@@ -72,7 +72,7 @@ def live_monitor():
 
     # --- 1. Última propuesta del agente ---
     st.subheader("Última propuesta del agente")
-    final_steps = [a for a in audits if a.get("step_name") == "final_response"]
+    final_steps = [a for a in audits if "final_response" in a.get("step_name")]
 
     if final_steps:
         latest = final_steps[0]
@@ -80,10 +80,15 @@ def live_monitor():
         c1, c2, c3 = st.columns(3)
         c1.info(f"**Trace ID:** `{latest['trace_id']}`")
         c2.info(f"**Ticket:** `{out.get('ticket_id') or 'Sin ticket'}`")
-        c3.info(f"**Acción recomendada:** `{out.get('recommended_action', 'NONE')}`")
+        c3.info(f"**Acción recomendada:** `{out.get('remediation_proposal', 'NONE')}`")
 
-        st.markdown("**Diagnóstico / Respuesta del agente:**")
-        st.write(out.get("final_response", "Sin texto de respuesta."))
+        c4, c5 = st.columns(2)
+        with c4:
+            st.write("**Diagnóstico**")
+            st.write(out.get("root_cause", "Sin texto de respuesta"))
+        with c5:
+            st.write("**Respuesta del agente:**")
+            st.write(out.get("final_response", "Sin texto de respuesta."))
     else:
         st.warning("Aún no hay registros `final_response` en `agent_audit`.")
 

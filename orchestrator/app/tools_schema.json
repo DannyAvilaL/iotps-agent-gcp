@@ -18,7 +18,7 @@
     "type": "function",
     "function": {
       "name": "get_server_health",
-      "description": "Consulta el espacio en DISCO y el estado actual (INFO, WARN, ERROR, CRITICAL) del servidor.",
+      "description": "Consulta el consumo en disco y el estado actual (INFO, WARN, ERROR, CRITICAL) del servidor.",
       "parameters": {
         "type": "object",
         "properties": {

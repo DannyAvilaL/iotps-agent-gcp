@@ -128,7 +128,7 @@ def get_logs(server_id: str, limit: int = 10):
     with get_conn() as conn, conn.cursor() as cur:
         cur.execute(
             """
-            SELECT id, server_id, level, service, message, cpu_load, created_at
+            SELECT id, server_id, level, service, message, disk_usage, created_at
             FROM server_logs
             WHERE server_id = %s
             ORDER BY created_at DESC
@@ -145,7 +145,7 @@ def get_server_health(server_id: str):
     with get_conn() as conn, conn.cursor() as cur:
         cur.execute(
             """
-            SELECT cpu_load, level, created_at
+            SELECT disk_usage, level, created_at
             FROM server_logs
             WHERE server_id = %s
             ORDER BY created_at DESC
@@ -158,7 +158,7 @@ def get_server_health(server_id: str):
         raise HTTPException(status_code=404, detail="Server not found")
     return {
         "server_id": server_id,
-        "cpu_load": float(row["cpu_load"]),
+        "disk_usage": float(row["disk_usage"]),
         "status": row["level"],
         "last_seen": str(row["created_at"]),
     }

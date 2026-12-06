@@ -22,13 +22,11 @@ RPI_API_KEY = os.getenv("RPI_API_KEY", "")
 TOOLS_SCHEMA = json.loads((Path(__file__).parent / "tools_schema.json").read_text(encoding="utf-8"))
 
 SYSTEM_PROMPT = """Eres un Agente Senior de Soporte de TI (ITOps).
-Sigue el patrón ReAct:
-1. Primero consulta la salud del servidor (get_server_health) y sus logs recientes (get_server_logs).
-2. Analiza si existe una falla real (ERROR o CRITICAL).
-3. Si hay falla grave (P1 o P2), invoca trigger_remediation_workflow con un diagnóstico técnico conciso.
-4. Si todo está normal (INFO/WARN sin errores críticos), NO crees tickets y responde que el sistema está estable.
-Responde al final con un JSON o resumen claro indicando estado, causa raíz y ticket_id (si aplica)."""
-
+Sigue este flujo obligatorio en orden:
+1. Invoca get_server_health y get_server_logs para el servidor indicado.
+2. Si los logs o el estado contienen ERROR o CRITICAL, DEBES invocar la herramienta trigger_remediation_workflow con severity "P1" o "P2" y un diagnóstico técnico breve. NO escribas "trigger_remediation_workflow" como texto: ejecútala como herramienta.
+3. Solo DESPUÉS de recibir el resultado de trigger_remediation_workflow (o si el servidor solo tiene INFO/WARN), responde con un JSON válido con estas llaves:
+   {"status": "INCIDENT_OPEN | STABLE", "root_cause": "...", "ticket_id": "INC-XXXXXX o null", "recommended_action": "...", "remediation_proposal": "..."}"""
 
 def _send_audit(
     trace_id: str,
@@ -119,6 +117,23 @@ def execute_tool(name: str, args: dict, trace_id: str) -> tuple[dict, bool, int]
         return {"error": str(e)}, False, int((time.time() - t0) * 1000)
 
 
+def _find_in_dict(data, key: str):
+    """Busca una llave en el primer nivel o dentro de sub-diccionarios del Workflow."""
+    if isinstance(data, dict):
+        if key in data and data[key] is not None:
+            return data[key]
+        for v in data.values():
+            found = _find_in_dict(v, key)
+            if found is not None:
+                return found
+    elif isinstance(data, list):
+        for item in data:
+            found = _find_in_dict(item, key)
+            if found is not None:
+                return found
+    return None
+
+
 def run_react_agent(server_id: str, user_prompt: str) -> dict:
     trace_id = uuid.uuid4().hex[:8]
     t_start = time.time()
@@ -129,6 +144,9 @@ def run_react_agent(server_id: str, user_prompt: str) -> dict:
     trace_steps = []
     ticket_id = None
     recommended_action = "NONE"
+    workflow_called = False
+    critical_detected = False
+    nudged = False
 
     for step in range(1, MAX_STEPS + 1):
         resp = requests.post(
@@ -148,18 +166,48 @@ def run_react_agent(server_id: str, user_prompt: str) -> dict:
 
         tool_calls = msg.get("tool_calls") or []
         if not tool_calls:
-            # El agente terminó su razonamiento
             total_ms = int((time.time() - t_start) * 1000)
+            raw_content = msg.get("content", "").strip()
+            try:
+                cleaned = raw_content.removeprefix("```json").removeprefix("```").removesuffix("```").strip()
+                parsed_final = json.loads(cleaned)
+            except Exception:
+                parsed_final = {"summary": raw_content}
+
+            # Garantizar coherencia con lo que realmente devolvió el workflow
+            final_payload = {
+                "status": "INCIDENT_OPEN" if ticket_id else parsed_final.get("status", "STABLE"),
+                "root_cause": parsed_final.get("root_cause") or parsed_final.get("causa_raíz") or "N/A",
+                "ticket_id": ticket_id,
+                "recommended_action": recommended_action,
+                "remediation_proposal": parsed_final.get("remediation_proposal") or raw_content,
+                "final_response": raw_content,
+            }
+
+            raw_content = msg.get("content", "").strip()
+            mentions_incident = (
+                "INCIDENT_OPEN" in raw_content
+                or "trigger_remediation_workflow" in raw_content
+            )
+
+            if not workflow_called and (critical_detected or mentions_incident) and not nudged and step < MAX_STEPS:
+                nudged = True
+                messages.append({
+                    "role": "user",
+                    "content": (
+                        "Detectaste un incidente crítico pero aún NO has invocado la herramienta "
+                        "trigger_remediation_workflow. Invoca trigger_remediation_workflow ahora "
+                        f"para server_id='{server_id}' con severity='P1' antes de dar tu respuesta final."
+                    ),
+                })
+                continue
+
             _send_audit(
                 trace_id=trace_id,
                 step_name="final_response",
                 tool_name=None,
                 input_payload={"server_id": server_id, "prompt": user_prompt},
-                output_payload={
-                    "ticket_id": ticket_id,
-                    "recommended_action": recommended_action,
-                    "final_response": msg.get("content", ""),
-                },
+                output_payload=final_payload,
                 latency_ms=total_ms,
                 success=True,
             )
@@ -192,9 +240,22 @@ def run_react_agent(server_id: str, user_prompt: str) -> dict:
                 success=ok,
             )
 
+            if fn_name == "get_server_health" and ok and isinstance(result, dict):
+                if result.get("status") in ("ERROR", "CRITICAL"):
+                    critical_detected = True
+
+            if fn_name == "get_server_logs" and ok and isinstance(result, dict):
+                if result.get("error_count", 0) > 0:
+                    critical_detected = True
+
             if fn_name == "trigger_remediation_workflow" and ok:
-                ticket_id = result.get("ticket_id")
-                recommended_action = result.get("recommended_action", "REVIEW")
+                workflow_called = True
+                ticket_id = _find_in_dict(result, "ticket_id") or ticket_id
+                recommended_action = (
+                    _find_in_dict(result, "recommended_action")
+                    or recommended_action
+                    or "REVIEW"
+                )
 
             trace_steps.append({
                 "step": step,
@@ -209,14 +270,28 @@ def run_react_agent(server_id: str, user_prompt: str) -> dict:
                 "content": json.dumps(result),
             })
 
-        
-        return {
+    # <-- AHORA FUERA DEL `for step` (4 espacios de indentación)
+    total_ms = int((time.time() - t_start) * 1000)
+    _send_audit(
+        trace_id=trace_id,
+        step_name="final_response",
+        tool_name=None,
+        input_payload={"server_id": server_id, "prompt": user_prompt},
+        output_payload={
+            "ticket_id": ticket_id,
+            "recommended_action": recommended_action,
+            "final_response": "Límite de pasos ReAct alcanzado (Guardrail).",
+        },
+        latency_ms=total_ms,
+        success=False,
+    )
+    return {
         "trace_id": trace_id,
         "server_id": server_id,
         "final_response": "Límite de pasos ReAct alcanzado (Guardrail).",
         "ticket_id": ticket_id,
         "recommended_action": recommended_action,
         "steps_used": MAX_STEPS,
-        "total_latency_ms": int((time.time() - t_start) * 1000),
+        "total_latency_ms": total_ms,
         "trace": trace_steps,
     }
