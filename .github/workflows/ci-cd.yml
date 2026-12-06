@@ -1,0 +1,68 @@
+name: CI/CD - ITOps ReAct Agent
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test-and-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install orchestrator dependencies & run pytest
+        working-directory: orchestrator
+        run: |
+          pip install -r requirements.txt pytest httpx
+          pytest -v
+
+      - name: Build Docker images
+        run: |
+          docker build -t itops-orchestrator:ci ./orchestrator
+          docker build -t itops-dashboard:ci ./frontend
+          docker build -t itops-log-generator:ci ./log_generator
+
+      - name: Vulnerability scan with Trivy
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: itops-orchestrator:ci
+          format: table
+          exit-code: "0"
+          severity: CRITICAL,HIGH
+
+  deploy-gcp:
+    needs: test-and-scan
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Deploy Cloud Functions
+        run: |
+          for fn in get_server_logs get_server_health check_maintenance_window create_itsm_ticket send_oncall_alert; do
+            gcloud functions deploy $fn \
+              --gen2 --runtime=python312 --region=${{ vars.GCP_REGION }} \
+              --source=./gcp/functions --entry-point=$fn --trigger-http \
+              --set-env-vars RPI_PROXY_URL=${{ secrets.RPI_PROXY_URL }},RPI_API_KEY=${{ secrets.RPI_API_KEY }}
+          done
+
+      - name: Deploy Cloud Workflow
+        run: |
+          gcloud workflows deploy itsm-remediation-workflow \
+            --location=${{ vars.GCP_REGION }} \
+            --source=./gcp/workflows/remediation.yaml

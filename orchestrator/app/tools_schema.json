@@ -1,0 +1,47 @@
+[
+  {
+    "type": "function",
+    "function": {
+      "name": "get_server_logs",
+      "description": "Obtiene los últimos logs simulados de un servidor para diagnosticar errores y causa raíz.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "server_id": { "type": "string", "description": "ID del servidor, ej. srv-prod-01" },
+          "limit": { "type": "integer", "description": "Cantidad de logs a consultar (default 5)" }
+        },
+        "required": ["server_id"]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "get_server_health",
+      "description": "Consulta el espacio en DISCO y el estado actual (INFO, WARN, ERROR, CRITICAL) del servidor.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "server_id": { "type": "string", "description": "ID del servidor, ej. srv-prod-01" }
+        },
+        "required": ["server_id"]
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "trigger_remediation_workflow",
+      "description": "Dispara el Workflow serverless de GCP para validar ventana de mantenimiento, crear ticket ITSM idempotente y notificar a guardia. Usar SOLO si hay errores (P1 o P2).",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "server_id": { "type": "string" },
+          "severity": { "type": "string", "enum": ["P1", "P2", "P3"] },
+          "diagnosis": { "type": "string", "description": "Resumen técnico de la causa raíz encontrada en los logs." }
+        },
+        "required": ["server_id", "severity", "diagnosis"]
+      }
+    }
+  }
+]

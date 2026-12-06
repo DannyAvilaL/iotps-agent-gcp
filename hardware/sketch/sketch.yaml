@@ -1,0 +1,12 @@
+profiles:
+  default:
+    fqbn: arduino:zephyr:unoq
+    platforms:
+      - platform: arduino:zephyr
+    libraries:
+      - Adafruit GFX Library (2.0.0)
+      - dependency: Adafruit BusIO (1.17.4)
+      - Adafruit GC9A01A (1.2.0)
+      - LiquidCrystal I2C (1.1.2)
+
+default_profile: default

@@ -1,0 +1,27 @@
+services:
+  orchestrator:
+    build: ./orchestrator
+    container_name: itops-orchestrator
+    ports:
+      - "8080:8080"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      - OLLAMA_URL=http://host.docker.internal:11434/api/chat
+      - OLLAMA_MODEL=qwen2.5:3b
+      - GCP_PROJECT_ID=proyectoprueba-464701
+      - GCP_REGION=us-central1
+      - GCP_WORKFLOW_NAME=itsm-remediation-workflow
+      - GOOGLE_APPLICATION_CREDENTIALS=/run/secrets/gcp-sa.json
+    volumes:
+      - ./secrets/gcp-sa.json:/run/secrets/gcp-sa.json:ro
+    restart: unless-stopped
+  itops-dashboard:
+    build: ./frontend
+    container_name: itops-dashboard
+    restart: unless-stopped
+    ports:
+      - "8501:8501"
+    environment:
+      - RPI_PROXY_URL=http://192.168.68.109:8000
+      - RPI_API_KEY=${RPI_API_KEY}

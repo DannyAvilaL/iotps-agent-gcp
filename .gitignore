@@ -1,0 +1,7 @@
+.env
+secrets/
+*.json
+!orchestrator/app/tools_schema.json
+__pycache__/
+*.pyc
+.venv/
